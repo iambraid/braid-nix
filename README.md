@@ -49,7 +49,7 @@ below.
 ```nix
 {
   nixpkgs.overlays = [ braid-nix.overlays.default ];
-  environment.systemPackages = [ pkgs.braid ]; # + pkgs.braid-fhs on Linux, see below
+  environment.systemPackages = [ pkgs.braid-fhs ]; # NixOS: use braid-fhs (plain braid needs a non-NixOS loader; see below)
 }
 ```
 
@@ -97,46 +97,38 @@ or for a one-off CLI invocation:
 $ NIXPKGS_ALLOW_UNFREE=1 nix run github:iambraid/braid-nix --impure
 ```
 
-## The NixOS / libstdc++ caveat (please read if you're on NixOS)
+## NixOS users: use `braid-fhs` (please read)
 
-`braid` is a [`@yao-pkg/pkg`](https://github.com/yao-pkg/pkg) build — a
-single self-contained Node.js "SEA" (single executable application)
-binary. `package.nix` uses `autoPatchelfHook` on Linux so the binary's own
-ELF interpreter and rpath are fixed up to point into the Nix store
-(`stdenv.cc.cc.lib` provides `libstdc++.so.6`/`libgcc_s.so.1`; glibc's own
-libraries are resolved automatically by `autoPatchelfHook`) — that part works
-fine on NixOS.
+`braid` is a [`@yao-pkg/pkg`](https://github.com/yao-pkg/pkg) build — a single
+self-contained Node.js "SEA" binary with a bytecode **payload appended past the
+end of the ELF**. That payload can only be found if the executable's bytes stay
+exactly as upstream shipped them, so this package installs the binary
+**pristine**: no `patchelf`, no `strip` (either would shift the payload and the
+binary would die at startup with a `SyntaxError` inside `pkg/prelude/bootstrap.js`).
 
-The catch: at **runtime**, the first time `braid` opens a terminal session it
-self-extracts [`node-pty`](https://github.com/microsoft/node-pty)'s prebuilt
-native addon (`pty.node`, plus its `spawn-helper` companion binary) to
-`~/.braid/native/<version>/` and then `dlopen()`s it. That extraction happens
-*after* the Nix build is long finished, so that `.node` file is never part of
-this package's closure — `autoPatchelfHook` cannot patch something that
-doesn't exist yet at build time. On a stock NixOS system, that extracted
-addon's own dynamic dependencies (`libstdc++.so.6` etc.) may simply fail to
-resolve, since NixOS has no `/usr/lib`/`/lib` with those libraries in it.
+Because it isn't patched, the binary keeps its upstream ELF interpreter,
+`/lib64/ld-linux-x86-64.so.2`:
 
-Two ways `package.nix` and this repo address that:
+- **Ordinary Linux distros** (Ubuntu, Fedora, Arch, … with Nix installed) have
+  that loader at the conventional path, so **`packages.braid` just works** —
+  `nix run github:iambraid/braid-nix` runs it directly. A `makeWrapper` wrapper
+  adds `stdenv.cc.cc.lib` to `LD_LIBRARY_PATH` so the `pty.node` addon that
+  braid self-extracts to `~/.braid/native/<version>/` at first PTY open can
+  resolve `libstdc++`/`libgcc_s`.
+- **Pure NixOS** has no `/lib64/ld-linux-x86-64.so.2`, so the pristine binary
+  can't exec at all. Use **`packages.braid-fhs`** (Linux only), which runs the
+  same pristine binary inside a [`buildFHSEnv`](https://nixos.org/manual/nixpkgs/stable/#sec-fhs-environments)
+  sandbox that provides a standard loader and libraries — the whole PTY /
+  dynamic-linking problem disappears:
 
-1. **`packages.braid` is wrapped with `LD_LIBRARY_PATH`** (via
-   `makeWrapper`) pointing at `stdenv.cc.cc.lib`. This is enough in most
-   cases, since it puts the same libstdc++/libgcc_s that the main binary
-   uses on the loader's search path for anything the process later
-   `dlopen()`s too — including the runtime-extracted `pty.node`.
-2. **`packages.braid-fhs`** (Linux only) wraps `braid` in a
-   [`buildFHSEnv`](https://nixos.org/manual/nixpkgs/stable/#sec-fhs-environments)
-   sandbox that looks like a normal FHS Linux distro from the inside
-   (`/lib64/ld-linux-x86-64.so.2` and friends actually exist at their
-   conventional paths). This is heavier (it's a whole extra wrapper/mount
-   namespace) but is the most robust fallback if you still hit dynamic
-   linking errors from PTY sessions with the plain `braid` package —
-   comparable to `nix-ld` for this one program.
+  ```
+  nix run github:iambraid/braid-nix#braid-fhs
+  ```
 
-If `braid` runs fine for you (LD_LIBRARY_PATH is often enough) stick with
-`packages.braid`; if you see linker errors specifically when braid tries to
-open a terminal/PTY, switch to `packages.braid-fhs` /
-`pkgs.braid-fhs` from the overlay.
+  or install `pkgs.braid-fhs` from the overlay / your NixOS config.
+
+(The macOS binary is signed + notarized upstream and needs none of this — it
+installs pristine and runs as-is.)
 
 Darwin has none of this: `aarch64-darwin` binaries from `braid-releases` are
 already signed and notarized by upstream, so `package.nix` just installs the

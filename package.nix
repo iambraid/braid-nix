@@ -3,7 +3,6 @@
   stdenv,
   fetchurl,
   makeWrapper,
-  autoPatchelfHook,
   additionalPaths ? [ ],
   sourcesFile,
 }:
@@ -11,6 +10,8 @@ let
   sourcesData = lib.importJSON sourcesFile;
   inherit (sourcesData) version;
   sources = sourcesData.platforms;
+
+  isLinux = stdenv.hostPlatform.isLinux;
 
   source =
     sources.${stdenv.hostPlatform.system}
@@ -24,19 +25,30 @@ let
     additionalPaths != [ ]
   ) "--prefix PATH : ${builtins.concatStringsSep ":" additionalPaths}";
 
-  # braid is a @yao-pkg/pkg (Node SEA) binary. On Linux it self-extracts
-  # node-pty's prebuilt `pty.node` addon (and its `spawn-helper`) to
-  # ~/.braid/native/<version>/ the first time a PTY is opened, then
-  # dlopen()s it. That extracted .node file is created at *runtime*, so it
-  # is never part of this derivation's closure and autoPatchelfHook cannot
-  # touch it - on a stock NixOS system it won't find libstdc++/libgcc_s on
-  # its own. Putting stdenv.cc.cc.lib on LD_LIBRARY_PATH lets that
-  # runtime-extracted addon resolve those libraries via the dynamic
-  # linker's search path instead of an rpath. See also package-fhs.nix,
-  # which is a more robust (but heavier) fallback for the same problem.
+  # braid is a @yao-pkg/pkg (Node SEA) binary: a Node runtime with the app's
+  # bytecode + a "prelude" payload APPENDED past the end of the ELF. pkg finds
+  # that payload by reading its own executable (process.execPath) from a stored
+  # offset. Any tool that rewrites the ELF - `patchelf` (autoPatchelfHook) or
+  # `strip` - shifts or truncates that trailing payload, and the binary then
+  # dies at startup with `SyntaxError` inside pkg/prelude/bootstrap.js as it
+  # parses garbage. So we must ship the upstream bytes UNTOUCHED: no
+  # autoPatchelfHook, no strip. wrapProgram is safe - it renames the binary and
+  # writes a shell wrapper beside it, never editing the binary itself.
+  #
+  # Keeping it pristine means we rely on the system's own dynamic loader
+  # (/lib64/ld-linux-x86-64.so.2), which exists on ordinary Linux distros. On a
+  # pure NixOS host there is no /lib64 loader, so the raw binary can't exec -
+  # NixOS users should use the `braid-fhs` package (buildFHSEnv), which runs the
+  # same pristine binary inside an FHS sandbox that provides a standard loader.
+  #
+  # Runtime libs: at first PTY open braid self-extracts node-pty's prebuilt
+  # `pty.node` to ~/.braid/native/<version>/ and dlopen()s it; that file is
+  # created at runtime and never in this closure, so it can't find
+  # libstdc++/libgcc_s on a minimal system. Putting stdenv.cc.cc.lib on
+  # LD_LIBRARY_PATH lets the loader resolve those for the extracted addon.
   runtimeLibPath = lib.makeLibraryPath [ stdenv.cc.cc.lib ];
 in
-stdenv.mkDerivation rec {
+stdenv.mkDerivation {
   pname = "braid";
   inherit version;
 
@@ -44,19 +56,12 @@ stdenv.mkDerivation rec {
     inherit (source) url hash;
   };
 
-  nativeBuildInputs = lib.optionals stdenv.isLinux [
-    makeWrapper
-    autoPatchelfHook
-  ];
-
-  buildInputs = lib.optionals stdenv.isLinux [
-    stdenv.cc.cc.lib
-  ];
+  nativeBuildInputs = lib.optionals isLinux [ makeWrapper ];
 
   dontUnpack = true;
 
   # The upstream binary is a single self-contained executable asset, not an
-  # archive - install it directly.
+  # archive - install it directly, byte-for-byte.
   installPhase = ''
     runHook preInstall
 
@@ -65,30 +70,25 @@ stdenv.mkDerivation rec {
     runHook postInstall
   '';
 
-  # Only wrap on Linux. The Darwin binary is signed and notarized by
-  # upstream; wrapping (or stripping) it is unnecessary since there is no
-  # patchelf/rpath problem on Darwin, and staying out of the way keeps the
-  # exact signed bytes at $out/bin/braid.
-  postFixup = lib.optionalString stdenv.isLinux ''
+  # Only wrap on Linux (LD_LIBRARY_PATH for the runtime-extracted pty.node).
+  # The Darwin binary is signed + notarized upstream and needs no wrapping;
+  # staying out of the way keeps the exact signed bytes at $out/bin/braid.
+  postFixup = lib.optionalString isLinux ''
     wrapProgram $out/bin/braid \
       --argv0 braid \
       ${additionalOptions} \
       --prefix LD_LIBRARY_PATH : ${runtimeLibPath}
   '';
 
-  # Never strip: on Linux the upstream binary already ships stripped, and on
-  # Darwin stripping would invalidate the code signature.
+  # Never strip: stripping rewrites the ELF and corrupts the appended pkg
+  # payload (and on Darwin would break the code signature).
   dontStrip = true;
 
   doInstallCheck = true;
 
-  # braid is closed-source and, being a Node SEA binary, does not expose its
-  # version as a plain grep-able string the way nix-claude-code's claude
-  # binary does (there is no reliable static marker to check without running
-  # it). Actually running the binary inside the build sandbox is unreliable -
-  # no network, no $HOME, no pty - so we only assert the install produced a
-  # non-empty, executable file here. `nix run .#braid -- --version` in CI is
-  # what actually exercises the binary.
+  # We can't run the binary in the build sandbox (no /lib64 loader on the Nix
+  # builder, no $HOME/network), so only assert a non-empty executable landed.
+  # `nix run .#braid -- --version` in CI is what actually exercises it.
   installCheckPhase = ''
     runHook preInstallCheck
 

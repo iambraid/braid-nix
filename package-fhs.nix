@@ -9,8 +9,8 @@
 # `pty.node` native addon and its `spawn-helper` companion to
 # ~/.braid/native/<version>/ the first time it opens a PTY, then dlopen()s
 # the addon. That happens at *runtime*, well after this package is built, so
-# the extracted files are never part of the Nix closure and autoPatchelfHook
-# in package.nix can never touch them. On a stock NixOS system the addon's
+# the extracted files are never part of the Nix closure. On a stock NixOS
+# system the pristine upstream binary's ELF interpreter and the addon's
 # own ELF interpreter (/lib64/ld-linux-x86-64.so.2) and its NEEDED libraries
 # (libstdc++, libgcc_s, ...) may simply not resolve, even with
 # LD_LIBRARY_PATH set by package.nix's wrapper.
@@ -25,10 +25,9 @@ buildFHSEnv {
   name = "braid";
   inherit (braid) meta;
 
-  # `stdenv.cc.cc.lib` is also in braid's buildInputs (for autoPatchelf on
-  # the main binary), but it must additionally be present in the FHS root so
-  # that the *runtime-extracted* pty.node addon (which is never
-  # autoPatchelf'd) can resolve libstdc++/libgcc_s via the standard loader.
+  # braid itself, plus stdenv.cc.cc.lib in the FHS root so the
+  # *runtime-extracted* pty.node addon can resolve libstdc++/libgcc_s via the
+  # standard loader.
   targetPkgs = pkgs: [
     braid
     pkgs.stdenv.cc.cc.lib

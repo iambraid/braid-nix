@@ -27,6 +27,13 @@ jobs:
       - name: nix build .#braid
         run: nix build -L .#braid
 
+      # Actually RUN the binary — `nix build` never executes it, which is how a
+      # patchelf-corrupted pkg payload slipped through before. GitHub runners
+      # are ordinary distros (a real /lib64 loader), so the pristine binary
+      # runs here just as it does on a user's non-NixOS machine.
+      - name: nix run .#braid -- --version
+        run: nix run -L .#braid -- --version
+
       - name: Show what was built
         run: |
           echo "Built for ${{ matrix.system }}:"
