@@ -228,19 +228,21 @@ before it's merged.
 
 ## flake.lock
 
-There is deliberately no committed `flake.lock`. `nixpkgs` is pinned to a
-specific commit directly in the flake's `inputs.nixpkgs.url` (rather than a
-floating `nixos-unstable` branch ref), so the lock file `nix flake check` /
-`nix build` generates on first run is already fully reproducible from that
-pin — there's no meaningfully different "locked" state to commit. If you'd
-rather have one tracked (e.g. to pin transitive registry lookups or just to
-match convention), run:
+`flake.lock` **is** committed and pins `nixpkgs` to a specific `nixos-unstable`
+revision. This matters more than it might look: `nix run github:iambraid/braid-nix`
+fetches the flake from an immutable GitHub ref, and Nix cannot write a
+generated lock file back to that ref — without a committed `flake.lock`,
+every such invocation fails outright with `cannot write modified lock file
+(use '--no-write-lock-file' to ignore)`. Committing the lock is what makes
+`nix run`/`nix shell`/flake-input usage work out of the box.
+
+Bump the pin the normal way:
 
 ```console
-$ nix flake lock
+$ nix flake update
 ```
 
-and commit the result.
+and commit the resulting `flake.lock`.
 
 ## Development
 

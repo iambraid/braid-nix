@@ -2,13 +2,12 @@
   description = "Nix packaging for the Braid CLI/TUI (github.com/iambraid/braid).";
 
   inputs = {
-    # Pinned to a specific commit rather than a floating branch ref. There is
-    # deliberately no committed flake.lock (see README.md#flakelock) - `nix
-    # flake check` / `nix build` will generate one on first run, and since
-    # the url below already names an exact rev, that generated lock is fully
-    # reproducible. Bump this rev by hand (or via `nix flake update`) when
-    # you want a newer nixpkgs.
-    nixpkgs.url = "github:NixOS/nixpkgs/0ae2bc1419c3f345984c2629e72e7a631820fa4d";
+    # The actual pin lives in the committed flake.lock (see README.md#flakelock),
+    # not here - `nix run github:iambraid/braid-nix` fetches this flake from an
+    # immutable GitHub ref and cannot write a lock file back to it, so a
+    # flake.lock must already be committed or every such invocation fails with
+    # "cannot write modified lock file". Bump the pin with `nix flake update`.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
   outputs =
