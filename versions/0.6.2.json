@@ -1,0 +1,17 @@
+{
+  "version": "0.6.2",
+  "platforms": {
+    "x86_64-linux": {
+      "asset": "braid-0.6.2-linux-x64",
+      "url": "https://github.com/iambraid/braid-releases/releases/download/v0.6.2/braid-0.6.2-linux-x64",
+      "hash": "sha256-N/WhhehSWVX8f8ug9iASl8TL7KAKfiSEE7hSfUHjD9E=",
+      "size": 272744890
+    },
+    "aarch64-darwin": {
+      "asset": "braid-0.6.2-darwin-arm64",
+      "url": "https://github.com/iambraid/braid-releases/releases/download/v0.6.2/braid-0.6.2-darwin-arm64",
+      "hash": "sha256-P2B7Hi87mK2wHRWwr41nuzUv1KoMpSYPBva4cEuTmCo=",
+      "size": 257008976
+    }
+  }
+}
